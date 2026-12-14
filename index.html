@@ -92,10 +92,32 @@ main{padding:18px 0 90px}
 .tag.owe{background:color-mix(in srgb,var(--owe) 13%,transparent);color:var(--owe)}
 .tag.paid{background:color-mix(in srgb,var(--paid) 13%,transparent);color:var(--paid)}
 .empty{text-align:center;padding:44px 20px;background:var(--card);border:1px dashed var(--line);border-radius:18px;color:var(--mute)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--chip);border-radius:14px;padding:4px;margin-bottom:14px}
+.seg button{min-height:44px;border:0;border-radius:10px;background:transparent;font-weight:700;font-size:16px;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:var(--sh)}
+.feedf{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:12px;width:max-content;max-width:100%}.feedf .chip{flex:none}
+.fday{font:700 18px "Barlow Condensed",sans-serif;margin:16px 2px 8px;color:var(--mute)}
+.fday:first-child{margin-top:4px}
+.fgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.fcell{position:relative;aspect-ratio:1;border:0;padding:0;border-radius:8px;overflow:hidden;background:var(--chip)}
+.fcell img{width:100%;height:100%;object-fit:cover;display:block}
+.fcell .who{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 4px;background:linear-gradient(transparent,rgba(0,0,0,.75));color:#fff;font-size:11px;font-weight:600;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcell .ptag{bottom:auto;top:4px}
+@media(min-width:600px){.fgrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .empty h2{font-size:28px;color:var(--ink);margin-bottom:6px}
 </style>
 <main class="wrap">
   <section id="home">
+    <div class="seg" role="tablist">
+      <button role="tab" data-act="tab" data-t="clients" aria-pressed="true">Clients</button>
+      <button role="tab" data-act="tab" data-t="photos" aria-pressed="false">Photos</button>
+    </div>
+    <div id="feedWrap" class="hide">
+      <div class="chips feedf" id="feedF"></div>
+      <div id="feed"></div>
+      <button class="btn ghost hide" id="feedMore" data-act="feedMore" style="width:100%;margin-top:12px">Show older photos</button>
+    </div>
+    <div id="clientsWrap">
     <div class="tools">
       <div class="sbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" class="search" type="search" placeholder="Search name, phone, vehicle" aria-label="Search clients"></div>
@@ -106,6 +128,7 @@ main{padding:18px 0 90px}
     </div>
     <p id="status" class="note">Loading your clients…</p>
     <div id="list" class="list"></div>
+    </div>
     <div class="backup">
       <h3>Back up your data</h3>
       <p class="note">Keep a copy of your customers, jobs and invoices on Google Drive or your computer. Do it every few weeks.</p>
@@ -373,11 +396,47 @@ function renderClient(){
   ${selMode?(()=>{const t=js.filter(j=>sel.has(j.id)).reduce((s,j)=>s+(+j.price||0),0);return `<div style="height:90px"></div><div class="selbar"><div class="wrap"><div class="sum">${sel.size} ${sel.size===1?'job':'jobs'} selected<b>${money(t)}</b></div><button class="btn pri" data-act="selGo">Preview invoice</button></div></div>`})():''}`;
 }
 
+// ---------- Photos tab: every photo, newest first, like a CompanyCam feed ----------
+let tab='clients',feed=[],feedLimit=60,unFeed=null,feedTag='All',feedFull=false;
+function watchFeed(){
+  if(unFeed){unFeed();unFeed=null}
+  if(!db)return;
+  unFeed=db.collection('photos').orderBy('created','desc').limit(feedLimit).onSnapshot(s=>{
+    feed=s.docs.map(d=>({...d.data(),id:d.id}));feedFull=s.docs.length<feedLimit;renderFeed();
+  },()=>{$('#feed').innerHTML='<div class="empty">Couldn’t load photos.</div>'});
+}
+function renderFeed(){
+  $('#feedF').innerHTML=['All',...TAGS].map(t=>`<button class="chip" data-act="feedTag" data-t="${t}" aria-pressed="${feedTag===t}">${t}</button>`).join('');
+  const list=feed.filter(p=>safeSrc(p.data)&&(feedTag==='All'||(Array.isArray(p.tags)&&p.tags.includes(feedTag))));
+  if(!feed.length){$('#feed').innerHTML='<div class="empty"><h2>No photos yet</h2><p>Open a job and tap <b>Take photo</b>. Every photo shows up here, newest first.</p></div>';$('#feedMore').classList.add('hide');return}
+  if(!list.length){$('#feed').innerHTML='<div class="empty">No '+esc(feedTag)+' photos yet.</div>';$('#feedMore').classList.toggle('hide',feedFull);return}
+  const groups=[];let last='';
+  for(const p of list){
+    const d=new Date(p.takenAt||p.created),key=isNaN(d)?'':d.toDateString();
+    if(key!==last){groups.push({d,items:[]});last=key}
+    groups[groups.length-1].items.push(p);
+  }
+  const t0=new Date().toDateString(),y0=new Date(Date.now()-864e5).toDateString();
+  $('#feed').innerHTML=groups.map(g=>{
+    const ds=g.d.toDateString(),label=ds===t0?'Today':ds===y0?'Yesterday':g.d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:g.d.getFullYear()===new Date().getFullYear()?undefined:'numeric'});
+    return `<div class="fday">${esc(label)}</div><div class="fgrid">${g.items.map(p=>{
+      const c=clients.find(x=>x.id===p.clientId),t=(Array.isArray(p.tags)?p.tags:[]).filter(x=>TAGS.includes(x));
+      return `<button class="fcell" data-act="feedPhoto" data-pid="${esc(p.id)}" aria-label="Photo"><img loading="lazy" src="${safeSrc(p.data)}" alt="">${t.length?`<span class="ptag">${esc(t.join(' · '))}</span>`:''}<span class="who">${esc(c?c.name:'')}${stampsOn()?' · '+esc(new Date(p.takenAt||p.created).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})):''}</span></button>`}).join('')}</div>`;
+  }).join('');
+  $('#feedMore').classList.toggle('hide',feedFull);
+}
+function setTab(t){
+  tab=t;document.querySelectorAll('[data-act=tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+  $('#feedWrap').classList.toggle('hide',t!=='photos');$('#clientsWrap').classList.toggle('hide',t!=='clients');
+  if(t==='photos'){if(!unFeed)watchFeed();else renderFeed()}
+}
+
 function render(){
   renderStats();
   $('#home').classList.toggle('hide',view!=='home');
   $('#client').classList.toggle('hide',view!=='client');
   view==='home'?renderHome():renderClient();
+  if(tab==='photos'&&view==='home')renderFeed();
 }
 
 function watchPhotos(){
@@ -762,6 +821,11 @@ document.addEventListener('click',async e=>{
   else if(a==='delJob'){const id=$('#jForm')?.dataset.id;confirmBox('Delete this job and its photos?',async()=>{await delPhotosWhere('jobId',id);await db.doc('jobs/'+id).delete();render();toast('Job deleted')})}
   else if(a==='addPh'){phTarget=t.dataset.id}
   else if(a==='tag')toggleTag(t.dataset.t);
+  else if(a==='tab')setTab(t.dataset.t);
+  else if(a==='feedTag'){feedTag=t.dataset.t;renderFeed()}
+  else if(a==='feedMore'){feedLimit+=60;watchFeed()}
+  else if(a==='feedPhoto'){const list=feed.filter(p=>feedTag==='All'||(Array.isArray(p.tags)&&p.tags.includes(feedTag)));const p=list.find(x=>x.id===t.dataset.pid);if(p)openLb(p,list)}
+  else if(a==='openJob'){closeLb();setTab('clients');go('client',t.dataset.c)}
   else if(a==='stampToggle')toggleStamps();
   else if(a==='photoRep'){
     const j=jobs.find(x=>x.id===t.dataset.id);if(!j)return;
@@ -824,9 +888,10 @@ document.addEventListener('click',async e=>{
   }
 });
 // Swipeable photo viewer: all photos from the tapped job, side by side.
-let lbList=[],lbIdx=0;
-function openLb(p){
-  lbList=photosFor(p.jobId).filter(x=>safeSrc(x.data)).map(x=>({...x}));
+let lbList=[],lbIdx=0,lbFromFeed=false;
+function openLb(p,list){
+  lbFromFeed=!!list;
+  lbList=(list||photosFor(p.jobId)).filter(x=>safeSrc(x.data)).map(x=>({...x}));
   lbIdx=Math.max(0,lbList.findIndex(x=>x.id===p.id));
   lbDraw();
   $('#lb').classList.remove('hide');document.body.style.overflow='hidden';
@@ -852,7 +917,8 @@ function lbUpd(){
   const tags=Array.isArray(p.tags)?p.tags:[];
   const map=p.loc&&isFinite(p.loc.lat)&&isFinite(p.loc.lng)?`<a href="https://www.google.com/maps?q=${encodeURIComponent(p.loc.lat+','+p.loc.lng)}" target="_blank" rel="noopener">View location</a>`:'';
   $('#lbInfo').innerHTML=`<div class="when">${stampsOn()?`<span>${esc(stampTime(p.takenAt||p.created))}</span>`:''}${map}</div>
-  <div class="tags">${TAGS.map(t=>`<button class="tagbtn" data-act="tag" data-t="${t}" aria-pressed="${tags.includes(t)}">${t}</button>`).join('')}</div>`;
+  <div class="tags">${TAGS.map(t=>`<button class="tagbtn" data-act="tag" data-t="${t}" aria-pressed="${tags.includes(t)}">${t}</button>`).join('')}</div>
+  ${lbFromFeed?(()=>{const c=clients.find(x=>x.id===p.clientId),j=jobs.find(x=>x.id===p.jobId);return `<button class="btn" data-act="openJob" data-c="${esc(p.clientId)}" style="background:#1d2429;color:#fff">${esc([c&&c.name,j&&(j.vehicle||j.type)].filter(Boolean).join(' · ')||'Open job')} ›</button>`})():''}`;
 }
 async function toggleTag(t){
   const p=lbList[lbIdx];if(!p||!db)return;

@@ -1,6 +1,6 @@
 // Tint Book service worker: makes the app installable and lets it open without signal.
 // Network first, so new versions show up on the next open; the saved copy is only used offline.
-const CACHE = 'tintbook-v2';
+const CACHE = 'tintbook-v3';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
